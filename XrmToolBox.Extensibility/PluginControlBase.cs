@@ -95,7 +95,7 @@ namespace XrmToolBox.Extensibility
                     SetForegroundWindow(process.MainWindowHandle);
                 }
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 // Do not fail on notification click
             }
@@ -111,6 +111,8 @@ namespace XrmToolBox.Extensibility
         public event EventHandler OnRequestConnection;
 
         public event EventHandler OnWorkAsync;
+
+        public event EventHandler OnWorkAsyncCompleted;
 
         public IOrganizationService Service { get; private set; }
 
@@ -203,10 +205,12 @@ namespace XrmToolBox.Extensibility
         public void WorkAsync(WorkAsyncInfo info)
         {
             info.Host = this;
-            _worker = new Worker();
-            _worker.WorkAsync(info);
+            var worker = new Worker();
+            worker.WorkAsyncCompleted += (s, e) => OnWorkAsyncCompleted?.Invoke(this, e);
+            _worker = worker;
 
             OnWorkAsync?.Invoke(this, new EventArgs());
+            worker.WorkAsync(info);
         }
 
         #region Obsolete WorkAsync Calls

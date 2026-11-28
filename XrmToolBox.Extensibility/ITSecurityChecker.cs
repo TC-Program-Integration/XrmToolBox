@@ -22,7 +22,7 @@ namespace XrmToolBox.Extensibility
             return ReturnBooleanKeyValue("IsDisabled");
         }
 
-        public bool IsPluginAllowed(string plugin)
+        public virtual bool IsPluginAllowed(string plugin)
         {
             if (plugins == null) return true;
 
@@ -38,7 +38,7 @@ namespace XrmToolBox.Extensibility
             return ReturnBooleanKeyValue("IsStatisticsCollectDisabled");
         }
 
-        public void LoadAllowedPlugins()
+        public virtual void LoadAllowedPlugins()
         {
             using (RegistryKey hklm = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Default))
             {

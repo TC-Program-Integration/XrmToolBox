@@ -16,6 +16,8 @@ namespace XrmToolBox.Extensibility.Manifest
 {
 	public class Manifest
 	{
+		public const int CurrentCliMetadataVersion = 1;
+		public int CliMetadataVersion { get; set; }
 		public AssemblyInfo[] ScannedAssemblies { get; set; } = Array.Empty<AssemblyInfo>();
 		public PluginMetadata[] PluginMetadata { get; set; } = Array.Empty<PluginMetadata>();
 	}

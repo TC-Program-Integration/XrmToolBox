@@ -37,6 +37,7 @@ namespace XrmToolBox.ToolLibrary
         #region variables
 
         public static readonly Version MinCompatibleVersion = new Version(1, 2015, 12, 20);
+        private readonly IToolLibraryInteraction interaction;
         private readonly PluginDeletions pendingDeletions;
         private readonly PluginUpdates pendingUpdates;
         private readonly IToolLibrarySettings settings;
@@ -47,10 +48,20 @@ namespace XrmToolBox.ToolLibrary
         #endregion variables
 
         public ToolLibrary(IToolLibrarySettings settings, Dictionary<string, string> repositories)
+            : this(settings, repositories, new WinFormsToolLibraryInteraction(), true)
+        {
+        }
+
+        public ToolLibrary(
+            IToolLibrarySettings settings,
+            Dictionary<string, string> repositories,
+            IToolLibraryInteraction interaction,
+            bool checkConnectivityOnInit = true)
         {
             this.settings = settings;
+            this.interaction = interaction ?? new WinFormsToolLibraryInteraction();
             HttpClient = new HttpClient();
-            Repositories = repositories;
+            Repositories = repositories ?? new Dictionary<string, string>();
             if (Repositories.Count == 0)
             {
                 if (!string.IsNullOrEmpty(settings.RepositoryUrl))
@@ -65,12 +76,12 @@ namespace XrmToolBox.ToolLibrary
 
                 if (!string.IsNullOrEmpty(settings.AdditionalRepositories))
                 {
-                    foreach (var repository in settings.AdditionalRepositories.Split(Environment.NewLine.ToCharArray()))
+                    foreach (var repository in settings.AdditionalRepositories.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries))
                     {
                         var parts = repository.Split('|');
                         if (parts.Length != 2) continue;
 
-                        Repositories.Add(parts[0], parts[1]);
+                        Repositories[parts[0]] = parts[1];
                     }
                 }
             }
@@ -81,13 +92,16 @@ namespace XrmToolBox.ToolLibrary
             pendingDeletions = LoadPendingFile<PluginDeletions>("Deletion.xml") ?? new PluginDeletions();
             pendingDeletions.PreviousProcessId = Process.GetCurrentProcess().Id;
 
-            try
+            if (checkConnectivityOnInit)
             {
-                WebRequestHelper.MakeGet("https://www.xrmtoolbox.com/_api/mctools_categories");
-            }
-            catch
-            {
-                HasConnectivityToXrmToolBoxPortal = false;
+                try
+                {
+                    WebRequestHelper.MakeGet("https://www.xrmtoolbox.com/_api/mctools_categories");
+                }
+                catch
+                {
+                    HasConnectivityToXrmToolBoxPortal = false;
+                }
             }
         }
 
@@ -121,6 +135,11 @@ namespace XrmToolBox.ToolLibrary
         {
             if (targetVersion != null)
                 targetVersion = targetVersion.Simplify();
+
+            if (!Directory.Exists(Paths.PluginsPath))
+            {
+                Directory.CreateDirectory(Paths.PluginsPath);
+            }
 
             plugins = new DirectoryInfo(Paths.PluginsPath).GetFiles();
             var files = plugin.Files;
@@ -165,7 +184,7 @@ namespace XrmToolBox.ToolLibrary
                     else
                     {
                         var pluginInfo = manifest.PluginMetadata
-                            .FirstOrDefault(p => p.AssemblyFilename.ToLower() == existingPluginFile.FullName.ToLower());
+                            .FirstOrDefault(p => string.Equals(p.AssemblyFilename, existingPluginFile.FullName, StringComparison.OrdinalIgnoreCase));
 
                         // If a file is found, we check version only if the file
                         // contains classes that implement IXrmToolBoxPlugin
@@ -224,6 +243,11 @@ namespace XrmToolBox.ToolLibrary
 
         public void DownloadPackage(ToolOperationEventArgs e, PluginUpdates pus)
         {
+            DownloadPackage(e, pus, false);
+        }
+
+        public void DownloadPackage(ToolOperationEventArgs e, PluginUpdates pus, bool alwaysStageFiles)
+        {
             var cachePackagePath = Path.Combine(Paths.XrmToolBoxPath, "NugetPlugins", $"{e.Plugin.NugetId}.{e.Version}");
 
             string fullPath, destinationFile;
@@ -233,15 +257,16 @@ namespace XrmToolBox.ToolLibrary
 
                 try
                 {
-                    Uri pathUri = new Uri(e.Plugin.DownloadUrl);
+                    var downloadUrl = string.IsNullOrEmpty(e.DownloadUrl) ? e.Plugin.DownloadUrl : e.DownloadUrl;
+                    Uri pathUri = new Uri(downloadUrl);
                     byte[] packageBytes;
                     if (pathUri.Scheme == "http" || pathUri.Scheme == "https")
                     {
-                        packageBytes = HttpClient.GetByteArrayAsync(e.DownloadUrl).GetAwaiter().GetResult();
+                        packageBytes = System.Threading.Tasks.Task.Run(() => HttpClient.GetByteArrayAsync(downloadUrl)).GetAwaiter().GetResult();
                     }
                     else if (pathUri.Scheme == "file")
                     {
-                        packageBytes = File.ReadAllBytes(e.DownloadUrl);
+                        packageBytes = File.ReadAllBytes(pathUri.LocalPath);
                     }
                     else
                     {
@@ -251,50 +276,58 @@ namespace XrmToolBox.ToolLibrary
                     using (var ms = new MemoryStream())
                     {
                         ms.Write(packageBytes, 0, packageBytes.Length);
-                        var package = Package.Open(ms);
-
-                        bool found = false;
-
-                        foreach (var part in package.GetParts())
+                        using (var package = Package.Open(ms))
                         {
-                            if (part.Uri.ToString().ToLower().IndexOf("/plugins/") < 0) continue;
+                            bool found = false;
 
-                            found = true;
-
-                            var fileName = part.Uri.ToString().Split(new string[] { "/Plugins/", "/plugins/" }, StringSplitOptions.RemoveEmptyEntries).Last();
-                            fullPath = Path.Combine(cachePackagePath, fileName);
-                            destinationFile = Path.Combine(Paths.PluginsPath, fileName);
-
-                            var directory = Path.GetDirectoryName(fullPath);
-                            if (!Directory.Exists(directory)) Directory.CreateDirectory(directory);
-
-                            using (var partStream = part.GetStream())
+                            foreach (var part in package.GetParts())
                             {
-                                using (var fileStream = File.Create(fullPath))
+                                if (part.Uri.ToString().ToLower().IndexOf("/plugins/") < 0) continue;
+
+                                found = true;
+
+                                var fileName = part.Uri.ToString().Split(new string[] { "/Plugins/", "/plugins/" }, StringSplitOptions.RemoveEmptyEntries).Last();
+                                fullPath = ResolveSafeChildPath(cachePackagePath, fileName);
+                                destinationFile = ResolveSafeChildPath(Paths.PluginsPath, fileName);
+                                if (fullPath == null || destinationFile == null)
                                 {
-                                    partStream.Seek(0, SeekOrigin.Begin);
-                                    partStream.CopyTo(fileStream);
+                                    throw new InvalidOperationException($"Unsafe package file path '{fileName}' in '{e.Plugin.NugetId}'.");
+                                }
+
+                                var directory = Path.GetDirectoryName(fullPath);
+                                if (!Directory.Exists(directory)) Directory.CreateDirectory(directory);
+
+                                using (var partStream = part.GetStream())
+                                {
+                                    using (var fileStream = File.Create(fullPath))
+                                    {
+                                        if (partStream.CanSeek)
+                                        {
+                                            partStream.Seek(0, SeekOrigin.Begin);
+                                        }
+                                        partStream.CopyTo(fileStream);
+                                    }
+                                }
+
+                                // XrmToolBox restart is required when a plugin has to be
+                                // updated or when a new plugin shares files with other
+                                // plugin(s) already installed
+                                if (alwaysStageFiles || e.Plugin.RequiresXtbRestart || e.Plugin.Action == PackageInstallAction.Install)
+                                {
+                                    pus.Plugins.Add(new PluginUpdate
+                                    {
+                                        Name = e.Plugin.Name,
+                                        Source = fullPath,
+                                        Destination = destinationFile,
+                                        RequireRestart = e.Plugin.RequiresXtbRestart
+                                    });
                                 }
                             }
 
-                            // XrmToolBox restart is required when a plugin has to be
-                            // updated or when a new plugin shares files with other
-                            // plugin(s) already installed
-                            if (e.Plugin.RequiresXtbRestart || e.Plugin.Action == PackageInstallAction.Install)
+                            if (!found)
                             {
-                                pus.Plugins.Add(new PluginUpdate
-                                {
-                                    Name = e.Plugin.Name,
-                                    Source = fullPath,
-                                    Destination = destinationFile,
-                                    RequireRestart = e.Plugin.RequiresXtbRestart
-                                });
+                                throw new Exception("No plugin files found in package");
                             }
-                        }
-
-                        if (!found)
-                        {
-                            throw new Exception("No plugin files found in package");
                         }
                     }
                 }
@@ -317,7 +350,7 @@ namespace XrmToolBox.ToolLibrary
             }
             else
             {
-                AddFilesToUpdate(cachePackagePath, string.Empty, pus, e.Plugin);
+                AddFilesToUpdate(cachePackagePath, string.Empty, pus, e.Plugin, alwaysStageFiles);
             }
         }
 
@@ -393,11 +426,16 @@ namespace XrmToolBox.ToolLibrary
 
             if (!onNextRestart)
             {
-                if (DialogResult.Yes == MessageBox.Show(form,
+                var confirm = form != null
+                    ? DialogResult.Yes == MessageBox.Show(form,
                         @"This application needs to restart to install updated tools (or new tools that share some files with already installed tools). Click Yes to restart this application now",
-                        @"Information", MessageBoxButtons.YesNo, MessageBoxIcon.Information))
+                        @"Information", MessageBoxButtons.YesNo, MessageBoxIcon.Information)
+                    : interaction.ConfirmRestart(
+                        @"This application needs to restart to install updated tools (or new tools that share some files with already installed tools). Click Yes to restart this application now");
+
+                if (confirm)
                 {
-                    Application.Restart();
+                    interaction.RequestRestart();
                 }
             }
         }
@@ -458,20 +496,20 @@ namespace XrmToolBox.ToolLibrary
                     url = "https://www.xrmtoolbox.com/_api/mctools_plugins";
                 }
 
-                if (!url.EndsWith("?$expand=mctools_ContactId($select=mctools_ismvp)"))
-                {
-                    url += "?$expand=mctools_ContactId($select=mctools_ismvp)";
-                }
-
-                if (url.IndexOf("statuscode") < 0)
-                {
-                    url += $"{(url.IndexOf("?") > 0 ? "&" : "?")}$filter=statuscode eq 180000000";
-                }
-
                 Uri pathUri = new Uri(url);
 
                 if (pathUri.Scheme == "http" || pathUri.Scheme == "https")
                 {
+                    if (!url.EndsWith("?$expand=mctools_ContactId($select=mctools_ismvp)"))
+                    {
+                        url += "?$expand=mctools_ContactId($select=mctools_ismvp)";
+                    }
+
+                    if (url.IndexOf("statuscode") < 0)
+                    {
+                        url += $"{(url.IndexOf("?") > 0 ? "&" : "?")}$filter=statuscode eq 180000000";
+                    }
+
                     await Task.Run(() =>
                     {
                         do
@@ -488,7 +526,7 @@ namespace XrmToolBox.ToolLibrary
                             }
                             catch (Exception error)
                             {
-                                MessageBox.Show($"An error occured when loading tools:\n\n{error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                                interaction.ShowError($"An error occured when loading tools:\n\n{error.Message}");
                                 throw;
                             }
                         }
@@ -504,7 +542,7 @@ namespace XrmToolBox.ToolLibrary
                                     DateTimeFormat = new DateTimeFormat("yyyy-MM-dd'T'HH:mm:ss", new DateTimeFormatInfo { FullDateTimePattern = "yyyy-MM-dd'T'HH:mm:ss" })
                                 });
 
-                    using (StreamReader reader = new StreamReader(url))
+                    using (StreamReader reader = new StreamReader(pathUri.LocalPath))
                     {
                         var tmpPlugins = (XtbPlugins)serializer.ReadObject(reader.BaseStream);
                         foreach (var plugin in tmpPlugins.Plugins)
@@ -532,6 +570,11 @@ namespace XrmToolBox.ToolLibrary
             foreach (var plugin in XrmToolBoxPlugins.Plugins)
             {
                 plugin.CleanedName = regex.Replace(plugin.Name, "");
+            }
+
+            if (!Directory.Exists(Paths.PluginsPath))
+            {
+                Directory.CreateDirectory(Paths.PluginsPath);
             }
 
             plugins = new DirectoryInfo(Paths.PluginsPath).GetFiles();
@@ -614,12 +657,214 @@ namespace XrmToolBox.ToolLibrary
 
             XmlSerializerHelper.SerializeToFile(deletions, filePath);
 
-            if (DialogResult.Yes == MessageBox.Show(
-                "This application needs to restart to remove tools. Click Yes to restart this application now",
-                "Information", MessageBoxButtons.YesNo, MessageBoxIcon.Information))
+            if (interaction.ConfirmRestart("This application needs to restart to remove tools. Click Yes to restart this application now"))
             {
-                Application.Restart();
+                interaction.RequestRestart();
             }
+        }
+
+        public ToolInstallResult InstallPackagesHeadless(IEnumerable<XtbPlugin> targetPlugins, bool applyImmediately = true, string targetVersion = null, string downloadUrlOverride = null)
+        {
+            var result = new ToolInstallResult();
+            if (!Directory.Exists(Paths.PluginsPath))
+            {
+                Directory.CreateDirectory(Paths.PluginsPath);
+            }
+
+            foreach (var plugin in targetPlugins)
+            {
+                var versionText = string.IsNullOrEmpty(targetVersion) ? plugin.Version : targetVersion;
+                if (!Version.TryParse(versionText, out var parsedVersion))
+                {
+                    parsedVersion = new Version(1, 0, 0, 0);
+                }
+
+                var downloadUrl = string.IsNullOrEmpty(downloadUrlOverride) ? plugin.DownloadUrl : downloadUrlOverride;
+                var staged = new PluginUpdates { PreviousProcessId = Process.GetCurrentProcess().Id };
+
+                try
+                {
+                    DownloadPackage(new ToolOperationEventArgs(true, plugin, parsedVersion, downloadUrl), staged, alwaysStageFiles: true);
+                }
+                catch (Exception ex)
+                {
+                    result.Errors.Add($"{plugin.Name}: {ex.Message}");
+                    continue;
+                }
+
+                bool pluginDeferred = false;
+                bool pluginFailed = false;
+                if (!applyImmediately)
+                {
+                    foreach (var pu in staged.Plugins)
+                    {
+                        pu.RequireRestart = true;
+                        pendingUpdates.Plugins.Add(pu);
+                    }
+                    pluginDeferred = staged.Plugins.Count > 0;
+                }
+                else
+                {
+                    foreach (var pu in staged.Plugins)
+                    {
+                        try
+                        {
+                            var safeDest = ResolveSafeChildPath(Paths.PluginsPath, pu.Destination) ?? ResolveSafeChildPath(Paths.XrmToolBoxPath, pu.Destination);
+                            if (safeDest == null)
+                            {
+                                pluginFailed = true;
+                                result.Errors.Add($"{plugin.Name} ({Path.GetFileName(pu.Destination)}): Unsafe destination path.");
+                                continue;
+                            }
+
+                            var destDir = Path.GetDirectoryName(safeDest);
+                            if (!string.IsNullOrEmpty(destDir) && !Directory.Exists(destDir))
+                            {
+                                Directory.CreateDirectory(destDir);
+                            }
+
+                            File.Copy(pu.Source, safeDest, true);
+                        }
+                        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                        {
+                            pu.RequireRestart = true;
+                            pendingUpdates.Plugins.Add(pu);
+                            pluginDeferred = true;
+                        }
+                        catch (Exception ex)
+                        {
+                            pluginFailed = true;
+                            result.Errors.Add($"{plugin.Name} ({Path.GetFileName(pu.Destination)}): {ex.Message}");
+                        }
+                    }
+                }
+
+                if (pluginDeferred)
+                {
+                    result.DeferredRestartPlugins.Add(plugin.Name);
+                }
+                else if (!pluginFailed)
+                {
+                    plugin.CurrentVersion = parsedVersion;
+                    result.InstalledPlugins.Add(plugin.Name);
+                }
+            }
+
+            if (pendingUpdates.Plugins.Any())
+            {
+                XmlSerializerHelper.SerializeToFile(pendingUpdates, Path.Combine(Paths.XrmToolBoxPath, "Update.xml"));
+            }
+
+            return result;
+        }
+
+        private static string ResolveSafeChildPath(string rootDir, string candidate)
+        {
+            if (string.IsNullOrWhiteSpace(rootDir) || string.IsNullOrWhiteSpace(candidate))
+            {
+                return null;
+            }
+
+            try
+            {
+                var fullRoot = Path.GetFullPath(rootDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                               + Path.DirectorySeparatorChar;
+                var normalized = candidate.Replace('/', Path.DirectorySeparatorChar);
+                var combined = Path.IsPathRooted(normalized) ? normalized : Path.Combine(fullRoot, normalized);
+                var fullTarget = Path.GetFullPath(combined);
+                return fullTarget.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase) ? fullTarget : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public ToolUninstallResult UninstallPluginsHeadless(IEnumerable<XtbPlugin> targetPlugins, bool applyImmediately = true)
+        {
+            var result = new ToolUninstallResult();
+            var list = targetPlugins.ToList();
+            var batch = new PluginDeletions { PreviousProcessId = Process.GetCurrentProcess().Id };
+
+            // Track conflicted files prior to deletion preparation
+            if (XrmToolBoxPlugins?.Plugins != null)
+            {
+                foreach (var plugin in list)
+                {
+                    var conflicts = XrmToolBoxPlugins.Plugins.Where(p =>
+                        p.Id != plugin.Id
+                        && !string.Equals(p.NugetId, plugin.NugetId, StringComparison.OrdinalIgnoreCase)
+                        && (p.Action == PackageInstallAction.None || p.Action == PackageInstallAction.Update)
+                        && plugin.Files.Any(ff => p.Files.Contains(ff))).ToList();
+
+                    if (conflicts.Any())
+                    {
+                        var conflictedFiles = new HashSet<string>(conflicts.SelectMany(c => c.Files), StringComparer.OrdinalIgnoreCase);
+                        foreach (var f in plugin.Files.Where(f => conflictedFiles.Contains(f)))
+                        {
+                            result.ConflictedSkippedFiles.Add(Path.GetFileName(f));
+                        }
+                    }
+                }
+            }
+
+            PrepareUninstallPlugins(list, batch);
+
+            foreach (var pd in batch.Plugins)
+            {
+                var deferredForPlugin = new List<string>();
+                foreach (var file in pd.Files)
+                {
+                    if (!applyImmediately)
+                    {
+                        deferredForPlugin.Add(file);
+                        continue;
+                    }
+
+                    var candidatePluginPath = Path.Combine(Paths.PluginsPath, file);
+                    var candidateRootPath = Path.Combine(Paths.XrmToolBoxPath, file);
+                    var targetPath = File.Exists(candidatePluginPath)
+                        ? candidatePluginPath
+                        : File.Exists(candidateRootPath) ? candidateRootPath : null;
+
+                    if (targetPath == null)
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        File.Delete(targetPath);
+                        result.RemovedFiles.Add(file);
+                    }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                    {
+                        deferredForPlugin.Add(file);
+                    }
+                    catch (Exception ex)
+                    {
+                        result.Errors.Add($"{pd.Name} ({file}): {ex.Message}");
+                    }
+                }
+
+                if (deferredForPlugin.Count > 0)
+                {
+                    pendingDeletions.Plugins.Add(new PluginDeletion
+                    {
+                        Name = pd.Name,
+                        Conflict = pd.Conflict,
+                        Files = deferredForPlugin
+                    });
+                    result.DeferredFiles.AddRange(deferredForPlugin);
+                }
+            }
+
+            if (pendingDeletions.Plugins.Any())
+            {
+                XmlSerializerHelper.SerializeToFile(pendingDeletions, Path.Combine(Paths.XrmToolBoxPath, "Deletion.xml"));
+            }
+
+            return result;
         }
 
         public async Task<IConnectionControlUpdateSettings> PrepareConnectionControlsUpdate(Form form, bool restart)
@@ -632,15 +877,23 @@ namespace XrmToolBox.ToolLibrary
             XmlSerializerHelper.SerializeToFile(updates, Path.Combine(Paths.XrmToolBoxPath, "Update.xml"));
 
             bool returnedValue = false;
-            form.Invoke(new Action(() =>
+            if (form != null)
             {
-                if (!restart && DialogResult.Yes == MessageBox.Show(form,
-                        @"This application needs to restart to install new connection controls. Click Yes to restart this application now",
-                        @"Information", MessageBoxButtons.YesNo, MessageBoxIcon.Information))
+                form.Invoke(new Action(() =>
                 {
-                    returnedValue = true;
-                }
-            }));
+                    if (!restart && DialogResult.Yes == MessageBox.Show(form,
+                            @"This application needs to restart to install new connection controls. Click Yes to restart this application now",
+                            @"Information", MessageBoxButtons.YesNo, MessageBoxIcon.Information))
+                    {
+                        returnedValue = true;
+                    }
+                }));
+            }
+            else if (!restart)
+            {
+                returnedValue = interaction.ConfirmRestart(
+                    @"This application needs to restart to install new connection controls. Click Yes to restart this application now");
+            }
 
             return new ConnectionControlsUpdateSettings
             {
@@ -703,11 +956,11 @@ namespace XrmToolBox.ToolLibrary
             }
             else if (!HasConnectivityToXrmToolBoxPortal)
             {
-                MessageBox.Show("Unable to connect to XrmToolBox portal to determine files to delete. Please delete this tool manually", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                interaction.ShowWarning("Unable to connect to XrmToolBox portal to determine files to delete. Please delete this tool manually");
             }
         }
 
-        private void AddFilesToUpdate(string cacheRootPath, string relativePath, PluginUpdates pus, XtbPlugin tool)
+        private void AddFilesToUpdate(string cacheRootPath, string relativePath, PluginUpdates pus, XtbPlugin tool, bool alwaysStageFiles = false)
         {
             var folderPath = Path.Combine(cacheRootPath, relativePath);
             foreach (var file in Directory.GetFiles(folderPath))
@@ -719,7 +972,7 @@ namespace XrmToolBox.ToolLibrary
                 // XrmToolBox restart is required when a plugin has to be
                 // updated or when a new plugin shares files with other
                 // plugin(s) already installed
-                if (tool.RequiresXtbRestart || tool.Action == PackageInstallAction.Install)
+                if (alwaysStageFiles || tool.RequiresXtbRestart || tool.Action == PackageInstallAction.Install)
                 {
                     pus.Plugins.Add(new PluginUpdate
                     {
@@ -733,7 +986,7 @@ namespace XrmToolBox.ToolLibrary
 
             foreach (var directory in Directory.GetDirectories(folderPath))
             {
-                AddFilesToUpdate(cacheRootPath, directory.Substring(cacheRootPath.Length + 1), pus, tool);
+                AddFilesToUpdate(cacheRootPath, directory.Substring(cacheRootPath.Length + 1), pus, tool, alwaysStageFiles);
             }
         }
 
@@ -834,8 +1087,9 @@ namespace XrmToolBox.ToolLibrary
 
         private CompatibleState IsPluginDependencyCompatible(Version xtbDependencyVersion)
         {
+            var hostVersion = interaction.HostVersion;
             if (xtbDependencyVersion >= MinCompatibleVersion
-                && xtbDependencyVersion <= Assembly.GetEntryAssembly().GetName().Version)
+                && xtbDependencyVersion <= hostVersion)
             {
                 return CompatibleState.Compatible;
             }
@@ -845,7 +1099,7 @@ namespace XrmToolBox.ToolLibrary
                 return CompatibleState.DoesntFitMinimumVersion;
             }
 
-            if (xtbDependencyVersion > Assembly.GetEntryAssembly().GetName().Version)
+            if (xtbDependencyVersion > hostVersion)
             {
                 return CompatibleState.RequireNewVersionOfXtb;
             }

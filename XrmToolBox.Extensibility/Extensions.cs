@@ -23,12 +23,12 @@ namespace XrmToolBox.Extensibility
 
         public static string GetCompany(this Type pluginType)
         {
-            return ((AssemblyCompanyAttribute)GetAssemblyAttribute(pluginType.Assembly, typeof(AssemblyCompanyAttribute))).Company;
+            return ((AssemblyCompanyAttribute)GetAssemblyAttribute(pluginType.Assembly, typeof(AssemblyCompanyAttribute)))?.Company ?? string.Empty;
         }
 
         public static string GetDescription(this Type pluginType)
         {
-            return ((AssemblyDescriptionAttribute)GetAssemblyAttribute(pluginType.Assembly, typeof(AssemblyDescriptionAttribute))).Description;
+            return ((AssemblyDescriptionAttribute)GetAssemblyAttribute(pluginType.Assembly, typeof(AssemblyDescriptionAttribute)))?.Description ?? string.Empty;
         }
 
         public static IGitHubPlugin GetGithubPlugin(this TabPage page)
@@ -94,12 +94,13 @@ namespace XrmToolBox.Extensibility
 
         public static string GetTitle(this Type pluginType)
         {
-            return ((AssemblyTitleAttribute)GetAssemblyAttribute(pluginType.Assembly, typeof(AssemblyTitleAttribute))).Title;
+            return ((AssemblyTitleAttribute)GetAssemblyAttribute(pluginType.Assembly, typeof(AssemblyTitleAttribute)))?.Title ?? string.Empty;
         }
 
         private static object GetAssemblyAttribute(Assembly assembly, Type attributeType)
         {
-            return assembly.GetCustomAttributes(attributeType, true)[0];
+            var attrs = assembly.GetCustomAttributes(attributeType, true);
+            return attrs.Length > 0 ? attrs[0] : null;
         }
     }
 }

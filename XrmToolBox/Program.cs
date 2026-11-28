@@ -1,58 +1,25 @@
 ﻿using System;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
-using System.Net;
 using System.Reflection;
-using System.Threading;
 using System.Windows.Forms;
 using System.Xml;
 using XrmToolBox.AppCode;
+using XrmToolBox.Core.Plugins;
+using XrmToolBox.Core.Runtime;
 using XrmToolBox.Extensibility;
 using XrmToolBox.Extensibility.Forms;
 using XrmToolBox.Forms;
 using XrmToolBox.New;
-using XrmToolBox.ToolLibrary.AppCode;
-using PluginUpdates = XrmToolBox.AppCode.PluginUpdates;
 
 namespace XrmToolBox
 {
     internal static class Program
     {
-        private static int uninstalltries = 0;
-
         public static void RedirectAssembly(string shortName)
         {
-            var targetAssemblyName = Assembly.Load(shortName).GetName();
-            var targetVersion = targetAssemblyName.Version;
-            var targetPublicKeyToken = targetAssemblyName.GetPublicKeyToken();
-
-            ResolveEventHandler handler = (sender, args) =>
-            {
-                var requestedAssembly = new AssemblyName(args.Name);
-                if (requestedAssembly.Name != shortName)
-                {
-                    return null;
-                }
-
-                var alreadyLoadedAssembly = AppDomain.CurrentDomain.GetAssemblies()
-                    .FirstOrDefault(a => a.GetName().Name == requestedAssembly.Name);
-
-                if (alreadyLoadedAssembly != null)
-                {
-                    return alreadyLoadedAssembly;
-                }
-
-                requestedAssembly.Version = targetVersion;
-                requestedAssembly.SetPublicKeyToken(targetPublicKeyToken);
-                requestedAssembly.CultureInfo = CultureInfo.InvariantCulture;
-
-                return Assembly.Load(requestedAssembly);
-            };
-
-            AppDomain.CurrentDomain.AssemblyResolve += handler;
+            AssemblyRedirector.RedirectAssembly(shortName);
         }
 
         public static void ShowErrorDialog(Exception exception, string heading = null, string extrainfo = null, bool allownewissue = true)
@@ -106,51 +73,15 @@ namespace XrmToolBox
         /// </summary>
         private static void CopyUpdatedPlugins()
         {
-            var updateFile = Path.Combine(Paths.XrmToolBoxPath, "Update.xml");
-
-            if (!File.Exists(updateFile))
-                return;
-            int tries = 0;
-            do
+            var report = PendingOperationsProcessor.ProcessPendingUpdates();
+            if (report.Errors.Any())
             {
-                try
-                {
-                    using (StreamReader reader = new StreamReader(updateFile))
-                    {
-                        var pus = (PluginUpdates)XmlSerializerHelper.Deserialize(reader.ReadToEnd(),
-                            typeof(PluginUpdates));
-
-                        TryWaitingForOldProcess(pus.PreviousProcessId);
-
-                        foreach (var pu in pus.Plugins)
-                        {
-                            if (!Directory.Exists(Path.GetDirectoryName(pu.Destination)))
-                            {
-                                Directory.CreateDirectory(Path.GetDirectoryName(pu.Destination));
-                            }
-
-                            File.Copy(pu.Source, pu.Destination, true);
-                        }
-                    }
-
-                    File.Delete(updateFile);
-                    break;
-                }
-                catch (Exception error)
-                {
-                    Thread.Sleep(200);
-                    tries++;
-                    if (tries == 2)
-                    {
-                        MessageBox.Show(
-                       $@"An error occured when trying to update files: {error.Message}
+                MessageBox.Show(
+                    $@"{string.Join(Environment.NewLine, report.Errors)}
 
 Please start XrmToolBox again to fix this problem",
-                       @"Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    }
-                }
+                    @"Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
-            while (tries < 3);
         }
 
         private static void CurrentDomain_UnhandledException(object sender, UnhandledExceptionEventArgs e)
@@ -170,12 +101,6 @@ Please start XrmToolBox again to fix this problem",
         /// </summary>
         private static void InitializePluginsFolder()
         {
-            if (!Directory.Exists(Paths.PluginsPath))
-            {
-                Directory.CreateDirectory(Paths.PluginsPath);
-            }
-
-            // Find archive that contains plugins to deploy
             var assembly = Assembly.GetExecutingAssembly();
             if (assembly.Location == null)
             {
@@ -188,89 +113,7 @@ Please start XrmToolBox again to fix this problem",
                 throw new NullReferenceException("Current folder is null!");
             }
 
-            // Check if previous installation contains a "Plugins" folder
-            var currentPluginsPath = Path.Combine(currentDirectory, "Plugins");
-            if (Directory.Exists(currentPluginsPath))
-            {
-                if (Path.GetFullPath(currentPluginsPath).ToLowerInvariant() != Path.GetFullPath(Paths.PluginsPath).ToLowerInvariant())
-                {
-                    foreach (FileInfo fi in new DirectoryInfo(currentPluginsPath).GetFiles())
-                    {
-                        using (FileStream sourceStream = new FileStream(fi.FullName, FileMode.Open))
-                        {
-                            using (
-                                FileStream destStream = new FileStream(Path.Combine(Paths.PluginsPath, fi.Name),
-                                    FileMode.Create))
-                            {
-                                destStream.Lock(0, sourceStream.Length);
-                                sourceStream.CopyTo(destStream);
-                                destStream.Unlock(0, sourceStream.Length);
-                            }
-                        }
-                    }
-
-                    Directory.Delete(currentPluginsPath, true);
-                }
-            }
-
-            // Then updates plugins with latest version of plugins (zipped)
-            var pluginsZipFilePath = Path.Combine(currentDirectory, "Plugins.zip");
-
-            if (!File.Exists(pluginsZipFilePath))
-            {
-                return;
-            }
-
-            // Extract content of plugins archive to a temporary folder
-            var tempPath = string.Format("{0}_Temp", Paths.PluginsPath);
-
-            if (Directory.Exists(tempPath))
-            {
-                Directory.Delete(tempPath, true);
-            }
-
-            ZipFile.ExtractToDirectory(pluginsZipFilePath, tempPath);
-
-            // Moves all plugins to appropriate folder if version is greater
-            // to the version in place
-            foreach (var fi in new DirectoryInfo(tempPath).GetFiles())
-            {
-                var targetFile = Path.Combine(Paths.PluginsPath, fi.Name);
-
-                if (File.Exists(targetFile))
-                {
-                    if (fi.Extension.ToLower() != ".dll")
-                    {
-                        File.Copy(fi.FullName, targetFile, true);
-                        continue;
-                    }
-
-                    Version source;
-                    Version target;
-                    if (Version.TryParse(FileVersionInfo.GetVersionInfo(fi.FullName).FileVersion, out source))
-                    {
-                        if (Version.TryParse(FileVersionInfo.GetVersionInfo(targetFile).FileVersion, out target))
-                        {
-                            if (source > target)
-                            {
-                                // If version to deploy is newer than current version
-                                // Delete current version and copy the new one
-                                File.Copy(fi.FullName, targetFile, true);
-                            }
-                        }
-                    }
-                }
-                else
-                {
-                    File.Move(fi.FullName, targetFile);
-                }
-            }
-
-            // Delete temporary folder
-            Directory.Delete(tempPath, true);
-
-            // Delete zip file
-            File.Delete(pluginsZipFilePath);
+            PendingOperationsProcessor.InitializePluginsFolder(currentDirectory);
         }
 
         /// <summary>
@@ -332,6 +175,7 @@ Please start XrmToolBox again to fix this problem",
             RedirectAssembly("Microsoft.Web.WebView2.Core");
             RedirectAssembly("Microsoft.Web.WebView2.WinForms");
             RedirectAssembly("Microsoft.Toolkit.Uwp.Notifications");
+            RedirectAssembly("System.Resources.Extensions");
 
             OptimizeConnectionSettings();
             SetProxy();
@@ -345,69 +189,17 @@ Please start XrmToolBox again to fix this problem",
         /// <remarks>https://docs.microsoft.com/en-us/powerapps/developer/data-platform/xrm-tooling/sample-tpl-crmserviceclient</remarks>
         private static void OptimizeConnectionSettings()
         {
-            //Change max connections from .NET to a remote service default: 2
-            ServicePointManager.DefaultConnectionLimit = 65000;
-            //Bump up the min threads reserved for this app to ramp connections faster - minWorkerThreads defaults to 4, minIOCP defaults to 4
-            ThreadPool.SetMinThreads(100, 100);
-            //Turn off the Expect 100 to continue message - 'true' will cause the caller to wait until it round-trip confirms a connection to the server
-            ServicePointManager.Expect100Continue = false;
-            //Can decreas overall transmission overhead but can cause delay in data packet arrival
-            ServicePointManager.UseNagleAlgorithm = false;
+            AssemblyRedirector.OptimizeConnectionSettings();
         }
 
         private static void RemovePlugins()
         {
-            uninstalltries++;
-            var updateFile = Path.Combine(Paths.XrmToolBoxPath, "Deletion.xml");
-
-            if (!File.Exists(updateFile))
-                return;
-
-            try
+            var report = PendingOperationsProcessor.ProcessPendingDeletions();
+            if (report.Errors.Any())
             {
-                using (StreamReader reader = new StreamReader(updateFile))
-                {
-                    var pds = (PluginDeletions)XmlSerializerHelper.Deserialize(reader.ReadToEnd(), typeof(PluginDeletions));
-
-                    TryWaitingForOldProcess(pds.PreviousProcessId);
-
-                    foreach (var pd in pds.Plugins)
-                    {
-                        foreach (var filePath in pd.Files)
-                        {
-                            var pathToDelete = Path.Combine(Paths.XrmToolBoxPath, filePath);
-
-                            if (File.Exists(pathToDelete))
-                            {
-                                File.Delete(pathToDelete);
-                            }
-                            else
-                            {
-                                pathToDelete = Path.Combine(Paths.PluginsPath, filePath);
-                                if (File.Exists(pathToDelete))
-                                {
-                                    File.Delete(pathToDelete);
-                                }
-                            }
-                        }
-                    }
-                }
-
-                File.Delete(updateFile);
-            }
-            catch (Exception error)
-            {
-                if (uninstalltries > 3)
-                {
-                    MessageBox.Show(
-                                  $"An error occured when trying to delete some tools: {error.Message}.\n\nPlease start XrmToolBox again to fix this problem.",
-                                  @"Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-                else
-                {
-                    Thread.Sleep(500);
-                    RemovePlugins();
-                }
+                MessageBox.Show(
+                    $"{string.Join(Environment.NewLine, report.Errors)}\n\nPlease start XrmToolBox again to fix this problem.",
+                    @"Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -508,23 +300,6 @@ Please start XrmToolBox again to fix this problem",
             {
                 // Ignore any error
             }
-        }
-
-        private static void TryWaitingForOldProcess(int previousProcessId)
-        {
-            try
-            {
-                using (var currentProcess = Process.GetCurrentProcess())
-                using (var oldProcess = Process.GetProcessById(previousProcessId))
-                {
-                    // process IDs can be reused, so check the name
-                    if (oldProcess.ProcessName == currentProcess.ProcessName)
-                    {
-                        oldProcess.WaitForExit();
-                    }
-                }
-            }
-            catch { }
         }
     }
 }

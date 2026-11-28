@@ -1,0 +1,55 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>XrmToolBox.Cli</RootNamespace>
+    <AssemblyName>XrmToolBox.Cli</AssemblyName>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+    <ProjectGuid>{C9A2C1D4-4A89-4F0A-8F6D-E2D73F5B9B01}</ProjectGuid>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.ComponentModel.Composition" />
+    <Reference Include="System.Configuration" />
+    <Reference Include="System.Net" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.ServiceModel" />
+    <Reference Include="System.Web" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\XrmToolBox.Core\XrmToolBox.Core.csproj" />
+    <ProjectReference Include="..\XrmToolBox.Extensibility\XrmToolBox.Extensibility.csproj" />
+    <ProjectReference Include="..\XrmToolBox.ToolLibrary\XrmToolBox.ToolLibrary.csproj" />
+    <ProjectReference Include="..\XrmToolBox\XrmToolBox.csproj">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <Private>false</Private>
+      <SkipGetTargetFrameworkProperties>true</SkipGetTargetFrameworkProperties>
+    </ProjectReference>
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" Version="9.0.2.59" />
+    <PackageReference Include="Microsoft.CrmSdk.XrmTooling.CoreAssembly" Version="9.1.1.65" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="MscrmTools.Xrm.Connection" Version="1.2025.9.64" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+  <Target Name="StageDesktopHostAssemblies" AfterTargets="Build">
+    <PropertyGroup>
+      <_DesktopOutDir>$(MSBuildThisFileDirectory)..\XrmToolBox\bin\$(Configuration)\</_DesktopOutDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <_DesktopHostFiles Include="$(_DesktopOutDir)XrmToolBox.exe" Condition="Exists('$(_DesktopOutDir)XrmToolBox.exe')" />
+      <_DesktopHostFiles Include="$(_DesktopOutDir)ScintillaNET.dll" Condition="Exists('$(_DesktopOutDir)ScintillaNET.dll')" />
+      <_DesktopHostFiles Include="$(_DesktopOutDir)WeifenLuo.WinFormsUI.Docking.ThemeVS2015.dll" Condition="Exists('$(_DesktopOutDir)WeifenLuo.WinFormsUI.Docking.ThemeVS2015.dll')" />
+      <_DesktopHostFiles Include="$(_DesktopOutDir)Microsoft.Web.WebView2.Core.dll" Condition="Exists('$(_DesktopOutDir)Microsoft.Web.WebView2.Core.dll')" />
+      <_DesktopHostFiles Include="$(_DesktopOutDir)Microsoft.Web.WebView2.WinForms.dll" Condition="Exists('$(_DesktopOutDir)Microsoft.Web.WebView2.WinForms.dll')" />
+      <_DesktopHostFiles Include="$(_DesktopOutDir)Microsoft.Web.WebView2.Wpf.dll" Condition="Exists('$(_DesktopOutDir)Microsoft.Web.WebView2.Wpf.dll')" />
+      <_DesktopHostFiles Include="$(_DesktopOutDir)McTools.StopAdvertisement.dll" Condition="Exists('$(_DesktopOutDir)McTools.StopAdvertisement.dll')" />
+      <_DesktopHostFiles Include="$(_DesktopOutDir)microsoft.identitymodel.dll" Condition="Exists('$(_DesktopOutDir)microsoft.identitymodel.dll')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_DesktopHostFiles)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(TargetDir)XrmToolBox.Cli.exe" DestinationFolder="$(_DesktopOutDir)" Condition="Exists('$(_DesktopOutDir)XrmToolBox.exe') And Exists('$(TargetDir)XrmToolBox.Cli.exe')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(TargetDir)XrmToolBox.Cli.exe.config" DestinationFolder="$(_DesktopOutDir)" Condition="Exists('$(_DesktopOutDir)XrmToolBox.exe') And Exists('$(TargetDir)XrmToolBox.Cli.exe.config')" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

@@ -13,6 +13,29 @@ One of the great points about XrmToolBox is its capability to welcome external p
 The documentation is available through the [Wiki](https://github.com/MscrmTools/XrmToolBox/wiki) of XrmToolBox's GitHub repository. You will find information about prerequisites, a list of existing plugins, help on how to connect to your Microsoft Dynamics CRM deployment and much more…
 If you feel you can contribute to this documentation, please create a GitHub account and help me to fill the [Wiki](https://github.com/MscrmTools/XrmToolBox/wiki) with as much interesting content as possible.
 
+# XrmToolBox CLI
+`XrmToolBox.Cli.exe` provides headless and interactive CLI access to connections, plugins, Tool Library management, Dataverse commands, and configuration.
+
+Build the CLI (or the full solution):
+
+```powershell
+dotnet build XrmToolBox.Cli/XrmToolBox.Cli.csproj -c Release
+# or
+dotnet build XrmToolBox.sln -c Release
+```
+
+Both Release output paths are supported:
+- `XrmToolBox.Cli\bin\Release\XrmToolBox.Cli.exe` (automatically stages `XrmToolBox.exe` and desktop plugin host assemblies on build so plugins referencing `XrmToolBox.exe` load cleanly)
+- `XrmToolBox\bin\Release\XrmToolBox.Cli.exe` (alongside desktop `XrmToolBox.exe`)
+
+Examples:
+
+```powershell
+XrmToolBox.Cli.exe plugin list --cli-only
+XrmToolBox.Cli.exe plugin rescan
+XrmToolBox.Cli.exe run <plugin-or-command> --help
+```
+
 # Report bugs or make suggestions
 If you have faced a bug or would like to make a suggestion to improve XrmToolBox and its included plugins, please go the [suggestions](https://github.com/MscrmTools/XrmToolBox/issues) section of XrmToolBox GitHub repository. You will have to create an account if you don't have one yet.
 

@@ -1,6 +1,7 @@
 ﻿using Newtonsoft.Json.Linq;
 using System;
 using System.Net.Http;
+using System.Reflection;
 using System.Windows.Forms;
 
 namespace XrmToolBox.ToolLibrary.AppCode
@@ -8,12 +9,13 @@ namespace XrmToolBox.ToolLibrary.AppCode
     public class XtbPluginVersion
     {
         private string downloadUrl;
+        private readonly Version hostVersion;
         private bool isCurrent;
         private Version minCompatibleVersion;
         private Version minXtbVersion;
         private string releaseNotes;
 
-        public XtbPluginVersion(Version version, string url, Version minCompatibleVersion, bool isCurrent, Version minXtbVersion)
+        public XtbPluginVersion(Version version, string url, Version minCompatibleVersion, bool isCurrent, Version minXtbVersion, Version hostVersion = null)
         {
             Version = version;
             Url = url;
@@ -21,6 +23,7 @@ namespace XrmToolBox.ToolLibrary.AppCode
             this.isCurrent = isCurrent;
             this.minCompatibleVersion = minCompatibleVersion;
             this.minXtbVersion = minXtbVersion;
+            this.hostVersion = hostVersion ?? Assembly.GetEntryAssembly()?.GetName().Version ?? new Version(Application.ProductVersion);
         }
 
         public string DownloadUrl
@@ -53,7 +56,7 @@ namespace XrmToolBox.ToolLibrary.AppCode
                 return "This version is not compatible with latest XrmToolBox breaking changes";
             }
 
-            if (minCompatibleVersion > new Version(Application.ProductVersion))
+            if (minCompatibleVersion > hostVersion)
             {
                 return "This version has been developed for a newer version of XrmToolBox";
             }
@@ -70,7 +73,7 @@ namespace XrmToolBox.ToolLibrary.AppCode
         {
             return Version.ToString()
                 + (isCurrent ? " (current)" : "")
-                + ((minXtbVersion > minCompatibleVersion || minCompatibleVersion > new Version(Application.ProductVersion)) ? " (incompatible)" : "");
+                + ((minXtbVersion > minCompatibleVersion || minCompatibleVersion > hostVersion) ? " (incompatible)" : "");
         }
 
         private void GetDetails()

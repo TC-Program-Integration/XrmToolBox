@@ -11,6 +11,8 @@ namespace XrmToolBox.Extensibility
 
         private BackgroundWorker _worker;
 
+        public event EventHandler WorkAsyncCompleted;
+
         public void CancelWorker()
         {
             if (_worker != null && _worker.WorkerSupportsCancellation)
@@ -92,9 +94,16 @@ namespace XrmToolBox.Extensibility
                     _infoPanel.Dispose();
                 }
 
-                if (info.PostWorkCallBack != null)
+                try
                 {
-                    info.PostWorkCallBack(e);
+                    if (info.PostWorkCallBack != null)
+                    {
+                        info.PostWorkCallBack(e);
+                    }
+                }
+                finally
+                {
+                    WorkAsyncCompleted?.Invoke(this, EventArgs.Empty);
                 }
             };
 

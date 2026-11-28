@@ -1,4 +1,10 @@
-﻿using System.ComponentModel.Composition;
+﻿using Microsoft.Crm.Sdk.Messages;
+using Newtonsoft.Json;
+using System;
+using System.Collections.Generic;
+using System.ComponentModel.Composition;
+using System.Threading;
+using System.Threading.Tasks;
 using XrmToolBox.Extensibility;
 using XrmToolBox.Extensibility.Interfaces;
 
@@ -31,7 +37,7 @@ namespace MsCrmTools.SampleTool
     ExportMetadata("BackgroundColor", "Lavender"),
     ExportMetadata("PrimaryFontColor", "#000000"),
     ExportMetadata("SecondaryFontColor", "DarkGray")]
-    public class Plugin : PluginBase, INoConnectionRequired, IPayPalPlugin
+    public class Plugin : PluginBase, INoConnectionRequired, IPayPalPlugin, IXrmToolBoxInteractiveCliPlugin
     {
         /// <summary>
         /// This method return the actual usercontrol that will
@@ -45,5 +51,207 @@ namespace MsCrmTools.SampleTool
 
         public string DonationDescription => "Donation for this wonderful sample tool in XrmToolBox";
         public string EmailAccount => "tanguy92@hotmail.com";
+
+        public string CliCommandName => "sample-tool";
+
+        public IReadOnlyList<CliCommandDescriptor> GetCliCommands()
+        {
+            return new[]
+            {
+                new CliCommandDescriptor
+                {
+                    Name = "whoami",
+                    Description = "Executes WhoAmIRequest against the connected Dataverse environment.",
+                    RequiresConnection = true,
+                    Examples = new[] { "xtb plugin run sample-tool -c MyOrg -- whoami" }
+                },
+                new CliCommandDescriptor
+                {
+                    Name = "settings",
+                    Description = "Reads or updates SampleTool settings via SettingsManager.",
+                    RequiresConnection = false,
+                    Options = new[]
+                    {
+                        new CliOptionDescriptor { Name = "var1", Description = "Updates Settings.Var1", ValueName = "string" },
+                        new CliOptionDescriptor { Name = "var2", Description = "Updates Settings.Var2 (true/false)", ValueName = "bool" }
+                    },
+                    Examples = new[] { "xtb plugin run sample-tool -- settings --var1 hello --var2 true" }
+                }
+            };
+        }
+
+        public Task<int> ExecuteCliAsync(CliExecutionContext context, CancellationToken cancellationToken)
+        {
+            var command = string.IsNullOrWhiteSpace(context.Command) ? "whoami" : context.Command.Trim();
+            if (string.Equals(command, "whoami", StringComparison.OrdinalIgnoreCase))
+            {
+                if (context.Service == null)
+                {
+                    context.Error.WriteLine("whoami requires an active Dataverse connection.");
+                    return Task.FromResult(4);
+                }
+
+                var response = (WhoAmIResponse)context.Service.Execute(new WhoAmIRequest());
+                context.Logger?.LogInfo("CLI WhoAmI executed for UserId {0}", response.UserId);
+
+                if (context.JsonOutput)
+                {
+                    context.Output.WriteLine(JsonConvert.SerializeObject(new
+                    {
+                        response.UserId,
+                        response.BusinessUnitId,
+                        response.OrganizationId,
+                        ConnectionName = context.ConnectionDetail?.ConnectionName
+                    }, Formatting.Indented));
+                }
+                else
+                {
+                    context.Output.WriteLine($"UserId        : {response.UserId}");
+                    context.Output.WriteLine($"BusinessUnitId: {response.BusinessUnitId}");
+                    context.Output.WriteLine($"OrganizationId: {response.OrganizationId}");
+                }
+
+                return Task.FromResult(0);
+            }
+
+            if (string.Equals(command, "settings", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!SettingsManager.Instance.TryLoad(typeof(SampleTool), out Settings settings))
+                {
+                    settings = new Settings();
+                }
+
+                var updated = false;
+                if (context.Options.TryGetValue("var1", out var var1))
+                {
+                    settings.Var1 = var1;
+                    updated = true;
+                }
+                if (context.Options.TryGetValue("var2", out var var2Text))
+                {
+                    if (!bool.TryParse(var2Text, out var var2))
+                    {
+                        context.Error.WriteLine($"Invalid boolean value '{var2Text}' for --var2. Use true or false.");
+                        return Task.FromResult(2);
+                    }
+                    settings.Var2 = var2;
+                    updated = true;
+                }
+
+                if (updated)
+                {
+                    SettingsManager.Instance.Save(typeof(SampleTool), settings);
+                }
+
+                if (context.JsonOutput)
+                {
+                    context.Output.WriteLine(JsonConvert.SerializeObject(settings, Formatting.Indented));
+                }
+                else
+                {
+                    context.Output.WriteLine($"Var1: {settings.Var1}");
+                    context.Output.WriteLine($"Var2: {settings.Var2}");
+                }
+
+                return Task.FromResult(0);
+            }
+
+            context.Error.WriteLine($"Unknown sample-tool command '{command}'. Supported commands: whoami, settings.");
+            return Task.FromResult(2);
+        }
+
+        public async Task<int> RunInteractiveAsync(CliExecutionContext context, CancellationToken cancellationToken)
+        {
+            var ui = context.Interaction;
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                var connName = context.ConnectionDetail?.ConnectionName ?? "(not connected)";
+                var choices = new[]
+                {
+                    new CliChoice<string> { Label = "Execute WhoAmI", Description = $"Query connected user/org [{connName}]", Value = "whoami" },
+                    new CliChoice<string> { Label = "View / Edit SampleTool settings", Description = "Read or update Var1 and Var2", Value = "settings" },
+                    new CliChoice<string> { Label = "Connect / switch Dataverse org", Description = connName, Value = "connect" }
+                };
+
+                var pick = ui.SelectOne($"=== A Sample Tool (CLI Session) ===", "Choose action", choices);
+                if (pick.IsCancelled)
+                {
+                    return 0;
+                }
+
+                if (pick.Value == "connect")
+                {
+                    await context.SwitchConnectionAsync(null, cancellationToken);
+                    continue;
+                }
+
+                if (pick.Value == "whoami")
+                {
+                    if (!await context.EnsureConnectedAsync("Connect to Dataverse to run WhoAmI.", cancellationToken))
+                    {
+                        continue;
+                    }
+
+                    var code = await ExecuteCliAsync(new CliExecutionContext
+                    {
+                        Service = context.Service,
+                        ConnectionDetail = context.ConnectionDetail,
+                        AdditionalConnections = context.AdditionalConnections,
+                        Command = "whoami",
+                        Options = context.Options,
+                        Arguments = context.Arguments,
+                        JsonOutput = context.JsonOutput,
+                        Quiet = context.Quiet,
+                        Verbose = context.Verbose,
+                        OutputFormat = context.OutputFormat,
+                        NonInteractive = context.NonInteractive,
+                        AutoConfirm = context.AutoConfirm,
+                        ConfirmText = context.ConfirmText,
+                        InteractiveRequested = true,
+                        Interaction = context.Interaction,
+                        Input = context.Input,
+                        Output = context.Output,
+                        Error = context.Error,
+                        Logger = context.Logger,
+                        ReportProgress = context.ReportProgress,
+                        ConnectHandler = context.ConnectHandler,
+                        SwitchConnectionHandler = context.SwitchConnectionHandler
+                    }, cancellationToken);
+                    if (code != 0)
+                    {
+                        ui.WriteNotice(CliNoticeSeverity.Error, $"whoami exited with code {code}.");
+                    }
+                    continue;
+                }
+
+                if (pick.Value == "settings")
+                {
+                    if (!SettingsManager.Instance.TryLoad(typeof(SampleTool), out Settings settings))
+                    {
+                        settings = new Settings();
+                    }
+
+                    ui.WriteTable(
+                        new[] { "Setting", "Value" },
+                        new[]
+                        {
+                            new[] { "Var1", settings.Var1 ?? string.Empty },
+                            new[] { "Var2", settings.Var2.ToString() }
+                        });
+
+                    if (ui.Confirm("Update Settings", "Would you like to update SampleTool settings?", defaultValue: false))
+                    {
+                        var newVar1 = ui.PromptText("Var1", settings.Var1);
+                        var newVar2 = ui.Confirm("Var2", "Enable Var2?", defaultValue: settings.Var2);
+                        settings.Var1 = newVar1;
+                        settings.Var2 = newVar2;
+                        SettingsManager.Instance.Save(typeof(SampleTool), settings);
+                        ui.WriteNotice(CliNoticeSeverity.Success, "Saved SampleTool settings.");
+                    }
+                }
+            }
+
+            return 0;
+        }
     }
 }
