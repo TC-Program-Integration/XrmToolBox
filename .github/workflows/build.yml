@@ -1,0 +1,64 @@
+name: Build
+
+on:
+  push:
+    branches: ['master']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Build solution
+        run: dotnet build XrmToolBox.sln -c Release
+
+      - name: Run CLI tests
+        run: dotnet test XrmToolBox.Cli.Tests/XrmToolBox.Cli.Tests.csproj -c Release --no-build
+
+      - name: Stage and package XrmToolbox.zip
+        shell: pwsh
+        run: |
+          $stage = Join-Path $PWD "dist/stage"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          $releaseDir = "XrmToolBox/bin/Release"
+          Copy-Item -Path "$releaseDir/*" -Destination $stage -Recurse -Force -Exclude "*.pdb"
+          $logsDir = Join-Path $stage "Logs"
+          if (Test-Path $logsDir) { Remove-Item $logsDir -Recurse -Force }
+          Get-ChildItem -Path $stage -Filter "*.pdb" -Recurse | Remove-Item -Force
+          if (-not (Test-Path (Join-Path $stage "XrmToolBox.exe"))) { throw "Missing XrmToolBox.exe in staged output" }
+          if (-not (Test-Path (Join-Path $stage "XrmToolBox.Cli.exe"))) { throw "Missing XrmToolBox.Cli.exe in staged output" }
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/XrmToolbox.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XrmToolbox
+          path: dist/XrmToolbox.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: XrmToolbox
+          path: dist
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create ${{ github.ref_name }} dist/XrmToolbox.zip --generate-notes

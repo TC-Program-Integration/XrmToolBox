@@ -14,7 +14,10 @@ The documentation is available through the [Wiki](https://github.com/MscrmTools/
 If you feel you can contribute to this documentation, please create a GitHub account and help me to fill the [Wiki](https://github.com/MscrmTools/XrmToolBox/wiki) with as much interesting content as possible.
 
 # XrmToolBox CLI
-`XrmToolBox.Cli.exe` provides headless and interactive CLI access to connections, plugins, Tool Library management, Dataverse commands, and configuration.
+
+This repository is a modified fork of [MscrmTools/XrmToolBox](https://github.com/MscrmTools/XrmToolBox) (GNU General Public License v3.0 — see [LICENSE.txt](LICENSE.txt)), modified in 2026 to add `XrmToolBox.Cli.exe`, `XrmToolBox.Core`, and plugin CLI extensibility interfaces (`IXrmToolBoxCliPlugin`, `IXrmToolBoxInteractiveCliPlugin`, `ICliInteraction`).
+
+`XrmToolBox.Cli.exe` provides headless and interactive CLI access to connections, plugins, Tool Library management, Dataverse commands, and configuration. Prebuilt `XrmToolbox.zip` bundles containing both `XrmToolBox.exe` and `XrmToolBox.Cli.exe` are published on [GitHub Releases](https://github.com/TC-Program-Integration/XrmToolBox/releases) for `v*` tags.
 
 Build the CLI (or the full solution):
 
