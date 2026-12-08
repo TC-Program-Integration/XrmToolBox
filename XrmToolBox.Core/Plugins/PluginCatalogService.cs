@@ -122,7 +122,7 @@ namespace XrmToolBox.Core.Plugins
             directoryCatalog = new DirectoryCatalog(PluginsDirectory);
             var catalog = new AggregateCatalog();
             catalog.Catalogs.Add(directoryCatalog);
-            container = new CompositionContainer(catalog);
+            container = new CompositionContainer(catalog, isThreadSafe: true);
 
             initialized = true;
             RescanIfRequired(forceFullScan: false);
@@ -416,7 +416,7 @@ namespace XrmToolBox.Core.Plugins
                         try
                         {
                             agg = new AggregateCatalog(validCatalogs.Select(v => v.Catalog));
-                            container = new CompositionContainer(agg);
+                            container = new CompositionContainer(agg, isThreadSafe: true);
                             container.ComposeParts(this);
 #pragma warning disable CS0612, CS0618
                             if (Plugins != null)
@@ -444,7 +444,7 @@ namespace XrmToolBox.Core.Plugins
                                 {
                                     var collector = new SingleCatalogCollector();
                                     singleCatalog = new AssemblyCatalog(item.FilePath);
-                                    singleContainer = new CompositionContainer(singleCatalog);
+                                    singleContainer = new CompositionContainer(singleCatalog, isThreadSafe: true);
                                     singleContainer.ComposeParts(collector);
 #pragma warning disable CS0612, CS0618
                                     if (collector.Plugins != null)
