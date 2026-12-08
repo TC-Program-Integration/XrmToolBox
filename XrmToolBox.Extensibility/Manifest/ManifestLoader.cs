@@ -51,7 +51,6 @@ namespace XrmToolBox.Extensibility.Manifest
             // TODO - use a lightweight auto-mapper to quickly map similarly named properties without the need for maintaining this part of the code
             var errorLock = new object();
             var pluginMetadata = (composition ?? Array.Empty<Lazy<IXrmToolBoxPlugin, IPluginMetadata>>())
-                .AsParallel()
                 .Select(p =>
                 {
                     try
