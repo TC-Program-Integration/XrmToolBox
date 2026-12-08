@@ -19,6 +19,8 @@ This repository is a modified fork of [MscrmTools/XrmToolBox](https://github.com
 
 `XrmToolBox.Cli.exe` provides headless and interactive CLI access to connections, plugins, Tool Library management, Dataverse commands, and configuration. Prebuilt `XrmToolbox.zip` bundles containing both `XrmToolBox.exe` and `XrmToolBox.Cli.exe` are published on [GitHub Releases](https://github.com/TC-Program-Integration/XrmToolBox/releases) for `v*` tags.
 
+**Documentation**: [XrmToolBox CLI documentation](https://tc-program-integration.github.io/docs/tools/xrmtoolbox-cli/overview/)
+
 Build the CLI (or the full solution):
 
 ```powershell
